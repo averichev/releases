@@ -54,6 +54,10 @@ pub enum ServiceError {
     PayloadTooLarge,
     #[error("Upload timed out")]
     UploadTimeout,
+    #[error("Upload offset or contents do not match the pending file")]
+    UploadConflict,
+    #[error("Upload part checksum mismatch")]
+    UploadChecksum,
     #[error("Storage is full")]
     StorageFull,
     #[error("Stored artifact is missing or has an unexpected size")]

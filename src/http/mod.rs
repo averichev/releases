@@ -5,6 +5,7 @@ mod applications;
 mod artifacts;
 mod assets;
 mod auth;
+mod chunked_uploads;
 mod delivery;
 mod distribution;
 mod error;
@@ -52,6 +53,7 @@ pub struct AppState {
     pub storage_config: crate::config::StorageConfig,
     pub releases: crate::services::release::ReleaseManagement,
     pub artifacts: crate::services::artifact::ArtifactManagement,
+    pub chunked_uploads: crate::services::chunked_uploads::ChunkedUploads,
     pub database: SqlitePool,
     pub auth_config: crate::config::AuthConfig,
     pub authentication: crate::services::auth::Authentication,

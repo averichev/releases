@@ -36,6 +36,8 @@ const messages: Record<string, string> = {
   updater_signature_required: 'Для добавления пакета обновления в опубликованный релиз прикрепите корректный файл .sig в этой же форме.',
   payload_too_large: 'Загрузка отклонена: превышен лимит размера файла или запроса (HTTP 413). Если файл меньше указанного лимита, администратору сервера нужно проверить лимит прокси (Nginx).',
   upload_timeout: 'Передача прервалась из-за длительного отсутствия данных. Повторите загрузку.',
+  upload_conflict: 'Смещение части не совпадает с сохранёнными данными или файл передан не полностью.',
+  upload_checksum_mismatch: 'Контрольная сумма полученной части файла не совпала с вычисленной в браузере.',
   storage_full: 'На сервере закончилось место. Обратитесь к администратору сервера.',
   storage_unavailable: 'Файл в хранилище отсутствует или повреждён. Требуется проверка сервера.',
   storage_busy: 'Сервер обрабатывает другие файлы. Повторите позже.',
@@ -120,25 +122,37 @@ function responseError(status: number, payload: unknown, path: string, requestCs
   return new ApiError(status, code, payload);
 }
 /** XHR sends the File directly; progress comes from browser transport events. */
-export function upload<T>(path: string, data: FormData, signal: AbortSignal, onProgress: (percent: number) => void): Promise<T> {
+export function upload<T>(path: string, data: FormData | Blob, signal: AbortSignal, onProgress?: (percent: number) => void, part?: { digest: string; idleMs: number }): Promise<T> {
   return new Promise((resolve, reject) => {
     const xhr = new XMLHttpRequest(); const requestCsrf = csrfToken;
     const abort = () => xhr.abort();
-    const cleanup = () => signal.removeEventListener('abort', abort);
-    xhr.open('POST', `/api/v1${path}`); xhr.withCredentials = true;
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    let timedOut = false;
+    const watchProgress = () => {
+      if (!part) return;
+      clearTimeout(timer);
+      timer = setTimeout(() => { timedOut = true; xhr.abort(); }, part.idleMs);
+    };
+    const cleanup = () => { clearTimeout(timer); signal.removeEventListener('abort', abort); };
+    xhr.open(part ? 'PUT' : 'POST', `/api/v1${path}`); xhr.withCredentials = true;
     xhr.setRequestHeader('Accept', 'application/json'); xhr.setRequestHeader('X-Veruna-Request', '1');
     if (requestCsrf) xhr.setRequestHeader('X-CSRF-Token', requestCsrf);
-    xhr.upload.onprogress = (event) => { if (event.lengthComputable) onProgress(Math.min(100, event.loaded / event.total * 100)); };
+    if (part) {
+      xhr.setRequestHeader('Content-Type', 'application/octet-stream');
+      xhr.setRequestHeader('Content-Digest', part.digest);
+    }
+    xhr.upload.onprogress = (event) => { watchProgress(); if (event.lengthComputable) onProgress?.(Math.min(100, event.loaded / event.total * 100)); };
     xhr.onload = () => {
       cleanup(); let payload: unknown;
       try { payload = JSON.parse(xhr.responseText); } catch { payload = null; }
       if (xhr.status >= 200 && xhr.status < 300) resolve(payload as T);
       else reject(responseError(xhr.status, payload, path, requestCsrf));
     };
-    xhr.onerror = () => { cleanup(); reject(new Error('Соединение прервано. Обновите список файлов перед повторной загрузкой.')); };
-    xhr.onabort = () => { cleanup(); reject(new DOMException('Загрузка отменена', 'AbortError')); };
+    xhr.onerror = () => { cleanup(); reject(new Error(part ? 'Соединение прервалось во время передачи части файла.' : 'Соединение прервано. Обновите список файлов перед повторной загрузкой.')); };
+    xhr.onabort = () => { cleanup(); reject(timedOut ? new Error('Истекло время ожидания подтверждения части файла.') : new DOMException('Загрузка отменена', 'AbortError')); };
     signal.addEventListener('abort', abort, { once: true });
     if (signal.aborted) { cleanup(); reject(new DOMException('Загрузка отменена', 'AbortError')); return; }
+    watchProgress();
     xhr.send(data);
   });
 }

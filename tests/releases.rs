@@ -8,6 +8,8 @@ use http_body_util::BodyExt;
 use serde_json::{Value, json};
 use tempfile::{TempDir, tempdir};
 use tower::ServiceExt;
+#[path = "releases/chunked.rs"]
+mod chunked;
 use veruna_releases::{
     application_state,
     config::AppConfig,
@@ -37,6 +39,9 @@ struct TestApp {
 }
 impl TestApp {
     async fn new() -> Self {
+        Self::with_upload_limits(1024, 8192).await
+    }
+    async fn with_upload_limits(file_bytes: u64, request_bytes: usize) -> Self {
         let dir = tempdir().unwrap();
         let mut config = AppConfig::default();
         config.auth.public_origin = "http://127.0.0.1:8080".into();
@@ -44,8 +49,8 @@ impl TestApp {
         config.database.path = dir.path().join("db.sqlite");
         config.storage.directory = dir.path().join("artifacts");
         config.storage.icons_directory = dir.path().join("icons");
-        config.storage.max_file_bytes = 1024;
-        config.storage.max_request_bytes = 8192;
+        config.storage.max_file_bytes = file_bytes;
+        config.storage.max_request_bytes = request_bytes;
         config.storage.upload_idle_seconds = 1;
         let pool = initialize(&config).await.unwrap();
         let state = application_state(pool, &config).await.unwrap();
@@ -937,19 +942,8 @@ async fn storage_rejects_traversal_symlinks_and_overwrite() {
 
 #[tokio::test]
 async fn request_stream_is_written_before_end_and_upload_limit_overrides_small_json_limit() {
-    let app = TestApp::new().await;
-    let mut config = app.config.storage.clone();
-    config.max_file_bytes = 512 * 1024;
-    config.max_request_bytes = 600 * 1024;
-    let storage = LocalArtifactStorage::new(&config);
-    let mut state = app.state.clone();
-    state.storage_config = config;
-    state.artifacts = veruna_releases::services::artifact::ArtifactManagement::new(
-        veruna_releases::repositories::artifact::ArtifactsRepository::new(state.database.clone()),
-        veruna_releases::repositories::release::ReleasesRepository::new(state.database.clone()),
-        storage,
-    );
-    let router = http::router(state);
+    let app = TestApp::with_upload_limits(512 * 1024, 600 * 1024).await;
+    let router = app.router.clone();
     let (sender, receiver) = tokio::sync::mpsc::channel::<Result<Bytes, std::io::Error>>(1);
     let stream = futures_util::stream::unfold(receiver, |mut receiver| async {
         receiver.recv().await.map(|item| (item, receiver))

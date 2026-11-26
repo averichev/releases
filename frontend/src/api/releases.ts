@@ -20,7 +20,7 @@ export interface Artifact {
   id: string; release_id: string; filename: string; target: string; file_type: string; size_bytes: number; sha256: string; created_at: number; distribution_role: ArtifactType; signature_present: boolean;
   download_count: number; standalone_signature_present?: boolean;
 }
-export interface UploadOptions { targets: string[]; file_types: string[]; artifact_types?: ArtifactType[]; max_file_bytes: number; upload_idle_seconds: number }
+export interface UploadOptions { targets: string[]; file_types: string[]; artifact_types?: ArtifactType[]; max_file_bytes: number; upload_idle_seconds: number; upload_chunk_bytes?: number }
 export const releasesPath = (app: string) => `${applicationPath(app)}/releases`;
 export const releasePath = (app: string, release: string) => `${releasesPath(app)}/${encodeURIComponent(release)}`;
 export const releaseRoute = (app: string, release: string) => `/admin/applications/${encodeURIComponent(app)}/releases/${encodeURIComponent(release)}`;

@@ -54,6 +54,9 @@ impl ReleasesRepository {
     pub async fn write(&self) -> Result<Transaction<'static, Sqlite>> {
         Ok(self.pool.begin_with("BEGIN IMMEDIATE").await?)
     }
+    pub async fn read(&self) -> Result<Transaction<'static, Sqlite>> {
+        Ok(self.pool.begin().await?)
+    }
     pub async fn get(&self, app: &str, id: &str) -> Result<Release> {
         sqlx::query_as::<_, StoredRelease>(&format!("{SELECT} WHERE r.application_id=? AND r.id=?"))
             .bind(app)

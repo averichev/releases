@@ -29,6 +29,7 @@ pub struct ArtifactManagement {
     storage: LocalArtifactStorage,
 }
 pub struct ArtifactUpload {
+    pub(super) id: String,
     pending: PendingUpload,
     app: String,
     release: String,
@@ -82,6 +83,20 @@ impl ArtifactManagement {
         self.releases.get(app, release).await?;
         self.repository.list(release).await
     }
+    pub(super) async fn authorize_part(
+        &self,
+        actor: &Identity,
+        upload: &ArtifactUpload,
+    ) -> Result<()> {
+        let mut tx = self.releases.read().await?;
+        authorize(&mut tx, actor).await?;
+        ReleasesRepository::get_in(&mut tx, &upload.app, &upload.release).await?;
+        tx.commit().await?;
+        Ok(())
+    }
+    pub(super) async fn get(&self, app: &str, release: &str, id: &str) -> Result<Artifact> {
+        self.repository.get(app, release, id).await
+    }
     pub async fn begin(
         &self,
         actor: &Identity,
@@ -121,6 +136,7 @@ impl ArtifactManagement {
         tx.commit().await?;
         let pending = self.storage.begin().await?;
         Ok(ArtifactUpload {
+            id: uuid::Uuid::new_v4().to_string(),
             pending,
             app: app.to_owned(),
             release: release.to_owned(),
@@ -136,7 +152,7 @@ impl ArtifactManagement {
         self.storage.promote(&mut upload.pending).await?;
         let now = secrets::now();
         let artifact = Artifact {
-            id: uuid::Uuid::new_v4().to_string(),
+            id: upload.id.clone(),
             release_id: upload.release.clone(),
             filename: upload.filename,
             target: upload.target,
@@ -196,7 +212,7 @@ impl ArtifactManagement {
         release: &str,
         id: &str,
     ) -> Result<(Artifact, tokio::fs::File)> {
-        let artifact = self.repository.get(app, release, id).await?;
+        let artifact = self.get(app, release, id).await?;
         let file = self
             .storage
             .open(&artifact.storage_key, artifact.size_bytes)

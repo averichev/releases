@@ -36,6 +36,8 @@ pub enum ApiError {
     UpdaterSignatureRequired,
     PayloadTooLarge,
     UploadTimeout,
+    UploadConflict,
+    UploadChecksum,
     StorageFull,
     StorageUnavailable,
     StorageBusy,
@@ -194,6 +196,16 @@ impl IntoResponse for ApiError {
                 StatusCode::REQUEST_TIMEOUT,
                 "upload_timeout",
                 "Upload idle timeout exceeded",
+            ),
+            Self::UploadConflict => (
+                StatusCode::CONFLICT,
+                "upload_conflict",
+                "Unexpected file offset, changed part, or incomplete upload",
+            ),
+            Self::UploadChecksum => (
+                StatusCode::UNPROCESSABLE_ENTITY,
+                "upload_checksum_mismatch",
+                "Part SHA-256 does not match Content-Digest",
             ),
             Self::StorageFull => (
                 StatusCode::INSUFFICIENT_STORAGE,

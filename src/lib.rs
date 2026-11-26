@@ -55,6 +55,11 @@ pub async fn application_state(
     let sessions = repositories::sessions::SessionsRepository::new(database.clone());
     let storage = LocalArtifactStorage::new(&config.storage);
     let releases = repositories::release::ReleasesRepository::new(database.clone());
+    let artifacts = services::artifact::ArtifactManagement::new(
+        repositories::artifact::ArtifactsRepository::new(database.clone()),
+        releases.clone(),
+        storage.clone(),
+    );
     let validator = services::publication_validation::PublicationValidator::new(storage.clone());
     let distribution = services::distribution::PublicDistribution::new(
         repositories::distribution::DistributionRepository::new(database.clone()),
@@ -91,11 +96,11 @@ pub async fn application_state(
         distribution,
         storage_config: config.storage.clone(),
         releases: services::release::ReleaseManagement::new(releases.clone(), storage.clone()),
-        artifacts: services::artifact::ArtifactManagement::new(
-            repositories::artifact::ArtifactsRepository::new(database.clone()),
-            releases,
-            storage,
+        chunked_uploads: services::chunked_uploads::ChunkedUploads::new(
+            artifacts.clone(),
+            &config.storage,
         ),
+        artifacts,
         database: database.clone(),
         auth_config: config.auth.clone(),
         authentication: services::auth::Authentication::new(

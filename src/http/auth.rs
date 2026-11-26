@@ -309,6 +309,8 @@ impl From<ServiceError> for ApiError {
             ServiceError::UpdaterSignatureRequired => Self::UpdaterSignatureRequired,
             ServiceError::PayloadTooLarge => Self::PayloadTooLarge,
             ServiceError::UploadTimeout => Self::UploadTimeout,
+            ServiceError::UploadConflict => Self::UploadConflict,
+            ServiceError::UploadChecksum => Self::UploadChecksum,
             ServiceError::StorageFull => Self::StorageFull,
             ServiceError::StorageUnavailable => Self::StorageUnavailable,
             ServiceError::StorageBusy => Self::StorageBusy,

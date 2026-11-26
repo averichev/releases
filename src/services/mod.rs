@@ -11,6 +11,7 @@ pub mod sessions;
 pub mod users;
 
 pub mod artifact;
+pub mod chunked_uploads;
 pub mod release;
 
 pub mod publishing;

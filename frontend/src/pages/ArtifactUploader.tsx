@@ -3,7 +3,8 @@ import { InboxOutlined } from '@ant-design/icons';
 import { Alert, Button, Collapse, Form, Input, Progress, Result, Select, Space, Spin, Typography, Upload } from 'antd';
 import type { UploadFile } from 'antd';
 import { Link } from 'react-router-dom';
-import { api, upload } from '../api/client';
+import { api } from '../api/client';
+import { uploadArtifact } from '../api/artifactUpload';
 import { artifactsPath, artifactTypes, detectedType, releaseError, size, targetName, targetOs, type Artifact, type ArtifactType, type UploadOptions } from '../api/releases';
 import { missingStandaloneSettings, standalonePath, standaloneSettingsRoute, type StandaloneSettings } from '../api/standalone';
 
@@ -23,6 +24,7 @@ export default function ArtifactUploader({ applicationId, releaseId, artifacts, 
   const [file, setFile] = useState<File>(); const [signature, setSignature] = useState<File>(); const [format, setFormat] = useState('');
   const [busy, setBusy] = useState(false); const [percent, setPercent] = useState(0); const [error, setError] = useState(''); const [notice, setNotice] = useState('');
   const [uploaded, setUploaded] = useState(false);
+  const [transferStatus, setTransferStatus] = useState('');
   const [standalone, setStandalone] = useState<StandaloneCheck>(); const [settingsAttempt, setSettingsAttempt] = useState(0); const [checkingSettings, setCheckingSettings] = useState(false);
   const controller = useRef<AbortController | null>(null); const mounted = useRef(true);
   const signatureInput = useRef<HTMLInputElement | null>(null);
@@ -46,8 +48,8 @@ export default function ArtifactUploader({ applicationId, releaseId, artifacts, 
     return kind !== 'updater' || !!arch;
   }).map((value) => ({value, os: targetOs(value)}));
   const systems = [...new Set(targets.map((item) => item.os))];
-  const signing = kind === 'standalone' ? {label: 'Подпись издателя (.jws)', extension: '.jws', limit: 4096, field: 'standalone_signature'}
-    : kind === 'updater' ? {label: 'Подпись Tauri (.sig)', extension: '.sig', limit: 16384, field: 'signature'} : undefined;
+  const signing = kind === 'standalone' ? {label: 'Подпись издателя (.jws)', extension: '.jws', limit: 4096, field: 'standalone_signature' as const}
+    : kind === 'updater' ? {label: 'Подпись Tauri (.sig)', extension: '.sig', limit: 16384, field: 'signature' as const} : undefined;
   const detectedFormat = (name: string) => detectedType(name, role === 'archive' || role === 'updater' ? undefined : target) ?? 'bin';
   function clearSignature() { setSignature(undefined); if (signatureInput.current) signatureInput.current.value = ''; }
   function resetFiles() { setFile(undefined); clearSignature(); setFormat(''); setError(''); setNotice(''); setPercent(0); }
@@ -60,8 +62,7 @@ export default function ArtifactUploader({ applicationId, releaseId, artifacts, 
     if (signing && !signature) { setError(`Прикрепите файл ${signing.extension} из той же сборки, что и пакет обновления.`); return; }
     if (kind === 'standalone' && artifacts.some((a) => a.target === target && a.standalone_signature_present)) { setError('Подписанное обновление для этой ОС и архитектуры уже есть в релизе.'); return; }
     const pending = new AbortController(); controller.current = pending; setBusy(true); onBusy(true); setPercent(0);
-    const data = new FormData(); data.append('target', target); data.append('distribution_role', role); if (format.trim()) data.append('file_type', format.trim()); data.append('file', file, file.name);
-    if (signing && signature) data.append(signing.field, signature, signature.name);
+    setTransferStatus('');
     let attemptedUpload = false;
     try {
       if (kind === 'standalone') {
@@ -73,7 +74,11 @@ export default function ArtifactUploader({ applicationId, releaseId, artifacts, 
         setCheckingSettings(false);
       }
       attemptedUpload = true;
-      await upload<Artifact>(artifactsPath(applicationId, releaseId), data, pending.signal, setPercent);
+      await uploadArtifact(artifactsPath(applicationId, releaseId), {
+        file, target, role, format: format.trim(), signature: signing && signature ? {field: signing.field, file: signature} : undefined,
+      }, options, pending.signal, (value, status) => {
+        if (mounted.current) { setPercent(value); setTransferStatus(status ?? ''); }
+      });
       if (mounted.current) { setFile(undefined); setSignature(undefined); setUploaded(true); }
     } catch (error) {
       if (mounted.current) {
@@ -125,7 +130,7 @@ export default function ArtifactUploader({ applicationId, releaseId, artifacts, 
         </Form.Item>}
         {file && <Typography.Paragraph className="upload-file-summary">{file.name} · {size(file.size)} · {(format.trim() || detectedFormat(file.name)).toUpperCase()}</Typography.Paragraph>}
         {kind !== 'updater' && <Collapse size="small" className="upload-format-options" items={[{key: 'format', label: 'Дополнительно: формат файла', children: <Form.Item label="Формат файла" extra={`Обычно определяется автоматически. Примеры: ${options.file_types.join(', ')}.`}><Input aria-label="Формат файла" value={format} onChange={(event) => setFormat(event.target.value)} maxLength={32} placeholder="Автоматически" /></Form.Item>}]} />}
-        {busy && <div className="upload-progress" role="status">{!checkingSettings && <Progress percent={Math.floor(percent)} status="active" />}<Typography.Text type="secondary">{checkingSettings ? 'Проверяем настройки подписанных обновлений…' : percent >= 100 ? 'Передано. Сервер сохраняет и проверяет файл…' : 'Передача файла…'}</Typography.Text></div>}
+        {busy && <div className="upload-progress" role="status">{!checkingSettings && <Progress percent={Math.floor(percent)} status="active" />}<Typography.Text type="secondary">{checkingSettings ? 'Проверяем настройки подписанных обновлений…' : transferStatus || (percent >= 100 ? 'Передано. Сервер сохраняет и проверяет файл…' : 'Передача файла…')}</Typography.Text></div>}
         <Space wrap><Button type="primary" disabled={!file || busy} loading={busy} onClick={() => { void send(); }}>Загрузить файл</Button>
           {busy && <Button disabled={false} danger onClick={() => controller.current?.abort()}>Отменить загрузку</Button>}</Space>
       </>}

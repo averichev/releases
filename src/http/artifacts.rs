@@ -20,7 +20,7 @@ use serde::Serialize;
 use std::time::Duration;
 use tokio::time::timeout;
 use tokio_util::io::ReaderStream;
-const BASE: &str = "/admin/applications/{id}/releases/{release}/artifacts";
+pub(super) const BASE: &str = "/admin/applications/{id}/releases/{release}/artifacts";
 const DETAIL: &str = "/admin/applications/{id}/releases/{release}/artifacts/{artifact}";
 pub fn router(state: &AppState) -> Router<AppState> {
     Router::new()
@@ -33,6 +33,7 @@ pub fn router(state: &AppState) -> Router<AppState> {
                 .route(DETAIL, delete(remove))
                 .route(&format!("{DETAIL}/verify"), post(verify)),
         )
+        .merge(super::chunked_uploads::router(state))
         .layer(middleware::from_fn(auth::require_admin))
         .merge(
             Router::new()
@@ -82,6 +83,7 @@ struct OptionsDto {
     artifact_types: &'static [&'static str],
     max_file_bytes: u64,
     upload_idle_seconds: u64,
+    upload_chunk_bytes: usize,
 }
 async fn options(Extension(state): Extension<AppState>) -> Json<OptionsDto> {
     Json(OptionsDto {
@@ -90,6 +92,7 @@ async fn options(Extension(state): Extension<AppState>) -> Json<OptionsDto> {
         artifact_types: artifact::ARTIFACT_TYPES,
         max_file_bytes: state.storage_config.max_file_bytes,
         upload_idle_seconds: state.storage_config.upload_idle_seconds,
+        upload_chunk_bytes: state.chunked_uploads.part_bytes(),
     })
 }
 async fn list(
