@@ -12,7 +12,10 @@ use crate::{
 };
 use base64::{Engine, engine::general_purpose::STANDARD};
 use serde::Serialize;
+use std::collections::BTreeSet;
+
 pub const MAX_SIGNATURE_BYTES: usize = 16 * 1024;
+const MACOS_CLIENT_TARGETS: [&str; 2] = ["darwin-x86_64", "darwin-aarch64"];
 /// Accept the actual Tauri .sig (base64-encoded minisign document), never keys,
 /// filenames, URLs or a SHA-256 substituted for a digital signature.
 pub fn signature(bytes: &[u8]) -> Result<String> {
@@ -55,9 +58,84 @@ pub enum UpdateDecision {
     MissingSignature,
     AmbiguousPackage,
 }
+
+enum PackageIssue<'a> {
+    Missing(&'a str),
+    Ambiguous(&'a str),
+    MissingSignature(&'a str),
+    InvalidSignature(&'a str),
+}
+
+fn select_package<'a>(
+    artifacts: &'a [Artifact],
+    target: &'a str,
+) -> std::result::Result<&'a Artifact, PackageIssue<'a>> {
+    let compatible = artifacts
+        .iter()
+        .filter(|a| a.distribution_role == "updater" && compatible_tauri_target(a).is_some());
+    // Choose the architecture before checking signatures so a broken exact package stays visible.
+    let selected_target = if MACOS_CLIENT_TARGETS.contains(&target)
+        && !compatible.clone().any(|a| a.target == target)
+    {
+        "darwin-universal"
+    } else {
+        target
+    };
+    let mut candidates = compatible.filter(|a| a.target == selected_target);
+    let artifact = candidates.next().ok_or(PackageIssue::Missing(target))?;
+    if candidates.next().is_some() {
+        return Err(PackageIssue::Ambiguous(selected_target));
+    }
+    let sig = artifact
+        .updater_signature
+        .as_deref()
+        .ok_or(PackageIssue::MissingSignature(selected_target))?;
+    signature(sig.as_bytes()).map_err(|_| PackageIssue::InvalidSignature(selected_target))?;
+    Ok(artifact)
+}
+
+pub(crate) fn release_package_warnings(artifacts: &[Artifact]) -> Vec<String> {
+    if !artifacts.iter().any(|a| a.distribution_role == "updater") {
+        return Vec::new();
+    }
+    let mut targets = BTreeSet::new();
+    for artifact in artifacts {
+        let target = artifact.target.as_str();
+        if matches!(target, "darwin" | "darwin-universal")
+            && artifact.distribution_role != "updater"
+        {
+            targets.extend(MACOS_CLIENT_TARGETS);
+        } else {
+            targets.insert(target);
+        }
+    }
+    // Both client architectures can select the same faulty Universal package.
+    let mut warnings = BTreeSet::new();
+    for target in targets {
+        let warning = match select_package(artifacts, target) {
+            Ok(_) => continue,
+            Err(PackageIssue::Missing(target)) => (target, "Tauri updater-пакет отсутствует."),
+            Err(PackageIssue::Ambiguous(target)) => {
+                (target, "найдено несколько Tauri updater-пакетов.")
+            }
+            Err(PackageIssue::MissingSignature(target)) => {
+                (target, "отсутствует подпись updater-пакета.")
+            }
+            Err(PackageIssue::InvalidSignature(target)) => {
+                (target, "некорректная подпись updater-пакета.")
+            }
+        };
+        warnings.insert(warning);
+    }
+    warnings
+        .into_iter()
+        .map(|(target, message)| format!("{target}: {message}"))
+        .collect()
+}
+
 pub fn select(
     release: Release,
-    artifacts: Vec<Artifact>,
+    artifacts: impl AsRef<[Artifact]>,
     target: &str,
     client_version: &str,
 ) -> Result<UpdateDecision> {
@@ -69,39 +147,17 @@ pub fn select(
     if !release.version.cmp_precedence(&current).is_gt() {
         return Ok(UpdateDecision::NoUpdate);
     }
-    // Prefer the exact architecture. Universal is a fallback for modern Macs only;
-    // a broken or ambiguous exact package must still block the update.
-    let compatible: Vec<_> = artifacts
-        .into_iter()
-        .filter(|a| a.distribution_role == "updater" && compatible_tauri_target(a).is_some())
-        .collect();
-    let selected_target = if matches!(target.as_str(), "darwin-x86_64" | "darwin-aarch64")
-        && !compatible.iter().any(|a| a.target == target)
-    {
-        "darwin-universal"
-    } else {
-        target.as_str()
-    };
-    let mut candidates = compatible
-        .into_iter()
-        .filter(|a| a.target == selected_target);
-    let Some(artifact) = candidates.next() else {
-        return Ok(UpdateDecision::MissingPackage);
-    };
-    if candidates.next().is_some() {
-        return Ok(UpdateDecision::AmbiguousPackage);
-    }
-    if artifact
-        .updater_signature
-        .as_deref()
-        .is_none_or(|s| signature(s.as_bytes()).is_err())
-    {
-        return Ok(UpdateDecision::MissingSignature);
-    }
-    Ok(UpdateDecision::Available(Box::new(UpdateSelection {
-        release,
-        artifact,
-    })))
+    Ok(match select_package(artifacts.as_ref(), &target) {
+        Ok(artifact) => UpdateDecision::Available(Box::new(UpdateSelection {
+            release,
+            artifact: artifact.clone(),
+        })),
+        Err(PackageIssue::Missing(_)) => UpdateDecision::MissingPackage,
+        Err(PackageIssue::Ambiguous(_)) => UpdateDecision::AmbiguousPackage,
+        Err(PackageIssue::MissingSignature(_) | PackageIssue::InvalidSignature(_)) => {
+            UpdateDecision::MissingSignature
+        }
+    })
 }
 /// Published catalog is ordered once by SemVer in the distribution repository.
 /// Skip releases without a usable signed updater; installers never participate.
@@ -117,7 +173,7 @@ pub fn select_latest(
         if !r.version.pre.is_empty() {
             continue;
         }
-        match select(r.clone(), artifacts.clone(), target, version)? {
+        match select(r.clone(), artifacts, target, version)? {
             available @ UpdateDecision::Available(_) => return Ok(available),
             UpdateDecision::NoUpdate => return Ok(UpdateDecision::NoUpdate),
             UpdateDecision::MissingPackage => (),

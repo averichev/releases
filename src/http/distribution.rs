@@ -334,30 +334,7 @@ async fn release_settings(
     let published = release.status == crate::domain::release::ReleaseStatus::Published;
     let public = published && crate::services::distribution::public_application(&app).is_ok();
     let files=artifacts.iter().map(|a|json!({"id":a.id,"url":published.then(||state.distribution.artifact_url(&app.slug,&release,a)),"tauri_compatible":a.distribution_role=="updater" && crate::domain::publication::compatible_tauri_target(a).is_some(),"signature_present":a.updater_signature.is_some()})).collect::<Vec<_>>();
-    let targets: std::collections::BTreeSet<_> =
-        artifacts.iter().map(|a| a.target.as_str()).collect();
-    let has_updater = artifacts.iter().any(|a| a.distribution_role == "updater");
-    let warnings = targets
-        .into_iter()
-        .filter(|_| has_updater)
-        .filter_map(|target| {
-            let updaters: Vec<_> = artifacts
-                .iter()
-                .filter(|a| {
-                    a.target == target
-                        && a.distribution_role == "updater"
-                        && crate::domain::publication::compatible_tauri_target(a).is_some()
-                })
-                .collect();
-            if updaters.is_empty() {
-                Some(format!("{target}: Tauri updater-пакет отсутствует."))
-            } else if updaters.iter().any(|a| a.updater_signature.is_none()) {
-                Some(format!("{target}: отсутствует подпись updater-пакета."))
-            } else {
-                None
-            }
-        })
-        .collect::<Vec<_>>();
+    let warnings = crate::services::updater::release_package_warnings(&artifacts);
     Ok(Json(
         json!({"public_available":public,"files":files,"warnings":warnings}),
     ))

@@ -181,6 +181,17 @@ impl TestApp {
     fn url(&self, r: &Release, a: &Artifact) -> String {
         self.state.distribution.artifact_path("product", r, a)
     }
+    async fn distribution_warnings(&self, release: &Release) -> Value {
+        let path = format!(
+            "/api/v1/admin/applications/{}/distribution/releases/{}",
+            self.app, release.id
+        );
+        let response = self
+            .admin("GET", &path, Value::Null, Some(&self.token), false)
+            .await;
+        assert_eq!(response.status(), StatusCode::OK);
+        json_body(response).await["warnings"].clone()
+    }
     async fn upload_type(&self, r: &Release, target: &str, name: &str, kind: &str) -> Value {
         let body = format!(
             "--FILE\r\nContent-Disposition: form-data; name=\"target\"\r\n\r\n{target}\r\n--FILE\r\nContent-Disposition: form-data; name=\"distribution_role\"\r\n\r\n{kind}\r\n--FILE\r\nContent-Disposition: form-data; name=\"file\"; filename=\"{name}\"\r\n\r\n0123456789\r\n--FILE--\r\n"
@@ -1366,6 +1377,10 @@ async fn macos_universal_download_and_updater_serve_both_architectures() {
     let t = TestApp::new(DeliveryMode::Direct).await;
     let r = t.create("1.2.0").await;
     let installer = t.upload(&r, "darwin-universal", "product.dmg").await;
+    t.upload(&r, "darwin", "product-macos.dmg").await;
+    t.upload(&r, "darwin-x86_64", "product-intel.dmg").await;
+    t.upload(&r, "darwin-aarch64", "product-arm.dmg").await;
+    t.upload(&r, "linux", "product.deb").await;
     let updater = t.upload(&r, "darwin-universal", "product.app.tar.gz").await;
     let sig = signature();
     t.state
@@ -1381,6 +1396,10 @@ async fn macos_universal_download_and_updater_serve_both_architectures() {
         .await
         .unwrap();
     t.publish(&r).await;
+    assert_eq!(
+        t.distribution_warnings(&r).await,
+        json!(["linux: Tauri updater-пакет отсутствует."])
+    );
     let latest = t.get("GET", "/product/latest/darwin-universal", &[]).await;
     assert_eq!(latest.status(), 307);
     assert_eq!(
@@ -1417,6 +1436,52 @@ async fn macos_universal_download_and_updater_serve_both_architectures() {
     assert_eq!(
         bytes(t.get("GET", &t.url(&r, &updater), &[]).await).await,
         b"0123456789"
+    );
+}
+#[tokio::test]
+async fn macos_distribution_warnings_identify_the_uncovered_or_unsigned_architecture() {
+    let t = TestApp::new(DeliveryMode::Direct).await;
+    let r = t.create("1.2.0").await;
+    t.upload(&r, "darwin", "product.dmg").await;
+    t.upload(&r, "darwin-universal", "universal.dmg").await;
+    assert_eq!(t.distribution_warnings(&r).await, json!([]));
+
+    t.upload_type(&r, "darwin-x86_64", "intel.app.tar.gz", "updater")
+        .await;
+    assert_eq!(
+        t.distribution_warnings(&r).await,
+        json!([
+            "darwin-aarch64: Tauri updater-пакет отсутствует.",
+            "darwin-x86_64: отсутствует подпись updater-пакета."
+        ])
+    );
+
+    let universal = t
+        .upload_type(&r, "darwin-universal", "universal.app.tar.gz", "updater")
+        .await;
+    assert_eq!(
+        t.distribution_warnings(&r).await,
+        json!([
+            "darwin-universal: отсутствует подпись updater-пакета.",
+            "darwin-x86_64: отсутствует подпись updater-пакета."
+        ])
+    );
+    t.state
+        .artifacts
+        .set_updater(
+            &t.actor,
+            &t.app,
+            &r.id,
+            universal["id"].as_str().unwrap(),
+            None,
+            Some(Some(signature().as_bytes())),
+        )
+        .await
+        .unwrap();
+    t.publish(&r).await;
+    assert_eq!(
+        t.distribution_warnings(&r).await,
+        json!(["darwin-x86_64: отсутствует подпись updater-пакета."])
     );
 }
 #[tokio::test]
