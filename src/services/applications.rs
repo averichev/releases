@@ -1,8 +1,8 @@
 use crate::{
     domain::{
         application::{
-            self, Application, ApplicationChanges, ApplicationPage, ListQuery, NewApplication,
-            Status,
+            self, Application, ApplicationChanges, ApplicationPage, DownloadHistory, ListQuery,
+            NewApplication, Status,
         },
         user::Role,
     },
@@ -44,6 +44,13 @@ impl ApplicationCatalog {
     }
     pub async fn get(&self, id: &str) -> Result<Application> {
         self.repository.get(id).await
+    }
+    pub async fn download_history(
+        &self,
+        id: &str,
+        month: Option<chrono::NaiveDate>,
+    ) -> Result<DownloadHistory> {
+        self.repository.download_history(id, month).await
     }
     pub async fn standalone_settings(&self, id: &str) -> Result<(Application, bool)> {
         self.repository.standalone_settings(id).await

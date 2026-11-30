@@ -16,6 +16,13 @@ pub struct Application {
     pub download_count: i64,
 }
 
+pub struct DownloadHistory {
+    pub total: i64,
+    pub tracking_since: String,
+    pub today: String,
+    pub days: Vec<(String, i64)>,
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Visibility {
     Public,

@@ -8,9 +8,13 @@ import { api } from '../api/client';
 import { applicationError, applicationPath, date, type Application, type ApplicationPage } from '../api/applications';
 import { ApplicationIcon, ApplicationTags } from './ApplicationForm';
 
-export default function Applications() {
+function downloadHistoryLink(app: Application) {
+  return <Link to={applicationPath(app.id)} aria-label={`График скачиваний — ${app.name}, всего ${app.download_count}`}><DownloadCount count={app.download_count} /></Link>;
+}
+
+export default function Applications({ forDownloads = false }: { forDownloads?: boolean }) {
   const { state } = useAuth(); const { modal, message } = App.useApp();
-  const administrator = state.kind === 'ready' && state.user.role === 'admin';
+  const canManage = !forDownloads && state.kind === 'ready' && state.user.role === 'admin';
   const [params, setParams] = useSearchParams(); const query = params.toString();
   const [data, setData] = useState<ApplicationPage>(); const [error, setError] = useState(''); const [loading, setLoading] = useState(true);
   const [attempt, setAttempt] = useState(0); const [view, setView] = useState<string>('cards'); const [search, setSearch] = useState(params.get('search') ?? '');
@@ -38,15 +42,15 @@ export default function Applications() {
   function actions(app: Application) {
     return <Dropdown menu={{ items: [
       { key: 'open', label: <Link to={`/admin/applications/${app.id}`}>Открыть</Link> },
-      ...(administrator ? [
+      ...(canManage ? [
         { key: 'settings', label: <Link to={`/admin/applications/${app.id}/settings`}>Настройки</Link> },
         { key: 'status', label: app.status === 'archived' ? 'Восстановить' : 'Архивировать', danger: app.status === 'active', onClick: () => confirmStatus(app) },
       ] : []),
     ] }}><Button type="text" aria-label={`Действия: ${app.name}`} icon={<MoreOutlined />} /></Dropdown>;
   }
   return <>
-    <div className="page-heading page-heading-actions"><div><div className="eyebrow">КАТАЛОГ ПРОДУКТОВ</div><Typography.Title level={1}>Приложения</Typography.Title><Typography.Paragraph>Продукты, их постоянные адреса и настройки распространения.</Typography.Paragraph></div>
-      {administrator && <Link to="/admin/applications/new"><Button type="primary" icon={<PlusOutlined />}>Создать приложение</Button></Link>}
+    <div className="page-heading page-heading-actions"><div>{!forDownloads && <div className="eyebrow">КАТАЛОГ ПРОДУКТОВ</div>}<Typography.Title level={1}>{forDownloads ? 'Скачивания' : 'Приложения'}</Typography.Title><Typography.Paragraph>{forDownloads ? 'Выберите приложение, чтобы посмотреть график скачиваний по дням.' : 'Продукты, их постоянные адреса и настройки распространения.'}</Typography.Paragraph></div>
+      {canManage && <Link to="/admin/applications/new"><Button type="primary" icon={<PlusOutlined />}>Создать приложение</Button></Link>}
     </div>
     <Card className="catalog-filters"><div className="catalog-toolbar">
       <Input.Search aria-label="Поиск приложений" placeholder="Название или slug" value={search} maxLength={120} allowClear onChange={(e) => { setSearch(e.target.value); if (!e.target.value) filter({ search: '' }); }} onSearch={(value) => filter({ search: value.trim() })} />
@@ -68,18 +72,18 @@ export default function Applications() {
         <Typography.Title level={2}><Link to={`/admin/applications/${app.id}`}>{app.name}</Link></Typography.Title>
         <Typography.Text className="application-slug" type="secondary">/{app.slug}</Typography.Text>
         <Typography.Paragraph className="application-description" ellipsis={{ rows: 3 }}>{app.description || 'Описание не добавлено'}</Typography.Paragraph>
-        <ApplicationTags application={app} /><Typography.Paragraph>Скачивания: <DownloadCount count={app.download_count} /></Typography.Paragraph><Typography.Text className="application-updated" type="secondary">Изменено {date(app.updated_at)}</Typography.Text>
+        <ApplicationTags application={app} /><Typography.Paragraph>Скачивания {downloadHistoryLink(app)}</Typography.Paragraph><Typography.Text className="application-updated" type="secondary">Изменено {date(app.updated_at)}</Typography.Text>
       </Card>)}</div> : <Card className="catalog-table"><Table rowKey="id" dataSource={data.items} pagination={false} scroll={{ x: 850 }} columns={[
         { title: 'Приложение', dataIndex: 'name', render: (_, app) => <Space><ApplicationIcon application={app} size={36} /><div><Link to={`/admin/applications/${app.id}`}>{app.name}</Link><div className="application-slug">/{app.slug}</div></div></Space> },
         { title: 'Описание', dataIndex: 'description', ellipsis: true, render: (v: string) => v || '—' },
         { title: 'Состояние', key: 'status', render: (_, app) => <ApplicationTags application={app} /> },
-        { title: 'Скачивания', dataIndex: 'download_count', render: (count: number) => <DownloadCount count={count} /> },
+        { title: 'Скачивания', dataIndex: 'download_count', render: (_, app) => downloadHistoryLink(app) },
         { title: 'Изменено', dataIndex: 'updated_at', render: date },
         { title: '', key: 'actions', width: 52, render: (_, app) => actions(app) },
       ]} /></Card>}
       <Pagination className="catalog-pagination" current={data.page} pageSize={data.per_page} total={data.total} showSizeChanger pageSizeOptions={[12, 24, 48, 96]} onChange={(page, size) => { const next = new URLSearchParams(params); next.set('page', String(size === data.per_page ? page : 1)); next.set('per_page', String(size)); setParams(next); }} />
     </> : <Card><Empty description={params.get('search') || params.get('visibility') && params.get('visibility') !== 'all' ? 'По заданным условиям приложения не найдены' : params.get('status') === 'archived' ? 'В архиве пока нет приложений' : 'Приложений пока нет'}>
-      {administrator && <Link to="/admin/applications/new"><Button type="primary">Создать приложение</Button></Link>}
+      {canManage && <Link to="/admin/applications/new"><Button type="primary">Создать приложение</Button></Link>}
     </Empty></Card>}
   </>;
 }

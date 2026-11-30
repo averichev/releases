@@ -262,6 +262,8 @@ def main():
             counted_files, _ = call(published_path + "/artifacts")
             assert counted_app["download_count"] == counted_release["download_count"] == 1
             assert sum(artifact["download_count"] for artifact in counted_files) == 1
+            daily, _ = call(application_path + "/download-history")
+            assert daily["total"] == 1 and sum(day["download_count"] for day in daily["days"]) == 1
             update, _ = call("/api/v1/updates/tauri/catalog-smoke/windows/x86_64/1.0.0", opener=build_opener())
             assert update["url"] == download_url and update["signature"] == signature.decode()
             no_update, _ = call("/api/v1/updates/tauri/catalog-smoke/windows/x86_64/2.0.0", opener=build_opener(), expected=204)

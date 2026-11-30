@@ -1,5 +1,7 @@
 use crate::{
-    domain::application::{Application, ApplicationPage, ListQuery, Sort, Status, Visibility},
+    domain::application::{
+        Application, ApplicationPage, DownloadHistory, ListQuery, Sort, Status, Visibility,
+    },
     services::error::{Result, ServiceError},
 };
 use sqlx::{QueryBuilder, Sqlite, SqliteConnection, SqlitePool, Transaction};
@@ -63,6 +65,47 @@ impl ApplicationsRepository {
             .await?
             .ok_or(ServiceError::NotFound)?;
         row.application()
+    }
+    pub async fn download_history(
+        &self,
+        id: &str,
+        month: Option<chrono::NaiveDate>,
+    ) -> Result<DownloadHistory> {
+        let mut tx = self.pool.begin().await?;
+        let total = Self::get_in(&mut tx, id).await?.download_count;
+        let (tracking_since, today): (String, String) = sqlx::query_as(
+            "SELECT day, date('now') FROM application_download_days
+             WHERE application_id = ? ORDER BY day LIMIT 1",
+        )
+        .bind(id)
+        .fetch_optional(&mut *tx)
+        .await?
+        .ok_or(ServiceError::NotFound)?;
+        let month = month.map(|date| date.to_string());
+        let days = sqlx::query_as(
+            "WITH RECURSIVE calendar(day) AS (
+                 SELECT date(?1, 'start of month')
+                 UNION ALL
+                 SELECT date(day, '+1 day') FROM calendar
+                 WHERE day < date(?1, 'start of month', '+1 month', '-1 day')
+             )
+             SELECT c.day, coalesce(d.download_count, 0) FROM calendar c
+             LEFT JOIN application_download_days d ON d.application_id = ?2 AND d.day = c.day
+             WHERE c.day BETWEEN ?3 AND ?4 ORDER BY c.day",
+        )
+        .bind(month.as_deref().unwrap_or(&today))
+        .bind(id)
+        .bind(&tracking_since)
+        .bind(&today)
+        .fetch_all(&mut *tx)
+        .await?;
+        tx.commit().await?;
+        Ok(DownloadHistory {
+            total,
+            tracking_since,
+            today,
+            days,
+        })
     }
     pub async fn standalone_settings(&self, id: &str) -> Result<(Application, bool)> {
         let mut tx = self.pool.begin().await?;

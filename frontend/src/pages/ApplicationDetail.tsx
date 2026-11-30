@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 import { Alert, App, Button, Card, Descriptions, Result, Space, Spin, Tabs, Typography } from 'antd';
-import DownloadCount from '../components/DownloadCount';
+import ApplicationDownloads from '../components/ApplicationDownloads';
 import { Link, useLocation, useNavigate, useParams } from 'react-router-dom';
 import { useAuth } from '../auth/Auth';
 import { api, ApiError } from '../api/client';
@@ -80,14 +80,14 @@ export default function ApplicationDetail() {
       { key: 'history', label: <Link to={`${base}/history`}>История</Link> },
       ...(administrator ? [{ key: 'manifests', label: <Link to={`${base}/manifests`}>Манифесты</Link> }, { key: 'settings', label: <Link to={`${base}/settings`}>Настройки</Link> }] : []),
     ]} />
-    {tab === 'overview' && <Card><Typography.Title level={2}>О приложении</Typography.Title><Typography.Paragraph className="application-full-description">{application.description || 'Описание не добавлено'}</Typography.Paragraph>
+    {tab === 'overview' && <><ApplicationDownloads key={application.id} id={application.id} total={application.download_count} />
+    <Card><Typography.Title level={2}>О приложении</Typography.Title><Typography.Paragraph className="application-full-description">{application.description || 'Описание не добавлено'}</Typography.Paragraph>
       <Descriptions column={1} size="small" items={[
         { key: 'id', label: 'UUID', children: <Typography.Text code copyable>{application.id}</Typography.Text> },
         { key: 'slug', label: 'Slug', children: <Typography.Text code>{application.slug}</Typography.Text> },
-        { key: 'downloads', label: 'Скачивания', children: <DownloadCount count={application.download_count} /> },
         { key: 'created', label: 'Создано', children: date(application.created_at) }, { key: 'updated', label: 'Изменено', children: date(application.updated_at) },
       ]} />
-    </Card>}
+    </Card></>}
     {tab === 'releases' && <Releases application={application} administrator={administrator} />}
     {tab === 'integrations/tauri' && <TauriIntegration application={application} administrator={administrator} />}
     {tab === 'distribution' && <Distribution application={application} />}

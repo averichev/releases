@@ -17,7 +17,7 @@ export const sections = [
   { path: 'api-tokens', title: 'API-токены', icon: <KeyOutlined />,
     description: 'Публикация из curl и CI: токены выдаются в настройках приложения.' },
   { path: 'downloads', title: 'Скачивания', icon: <LineChartOutlined />,
-    description: 'События скачивания и статистика распространения.' },
+    description: 'Общее число скачиваний и график по дням для каждого приложения.' },
   { path: 'self-update', title: 'Обновление сервиса', icon: <SyncOutlined />,
     description: 'Подписанные версии Veruna Releases.' },
 ];

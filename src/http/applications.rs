@@ -40,6 +40,10 @@ pub fn router() -> Router<AppState> {
             Router::new()
                 .route("/admin/applications", get(list))
                 .route("/admin/applications/{id}", get(get_one))
+                .route(
+                    "/admin/applications/{id}/download-history",
+                    get(download_history),
+                )
                 .route("/admin/applications/{id}/icon", get(icon)),
         )
         .method_not_allowed_fallback(|| async { ApiError::MethodNotAllowed })
@@ -176,6 +180,58 @@ async fn get_one(
     path: Result<Path<String>, PathRejection>,
 ) -> Result<Json<ApplicationDto>, ApiError> {
     Ok(Json(state.applications.get(&id(path)?).await?.into()))
+}
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct DownloadHistoryQuery {
+    month: Option<String>,
+}
+#[derive(Serialize)]
+struct DownloadDayDto {
+    date: String,
+    download_count: i64,
+}
+#[derive(Serialize)]
+struct DownloadHistoryDto {
+    total: i64,
+    tracking_since: String,
+    today: String,
+    days: Vec<DownloadDayDto>,
+}
+async fn download_history(
+    Extension(state): Extension<AppState>,
+    path: Result<Path<String>, PathRejection>,
+    query: Result<Query<DownloadHistoryQuery>, QueryRejection>,
+) -> Result<Json<DownloadHistoryDto>, ApiError> {
+    let Query(query) = query.map_err(|_| ApiError::BadRequest)?;
+    let month = query
+        .month
+        .map(|month| {
+            let first = format!("{month}-01");
+            first
+                .parse::<chrono::NaiveDate>()
+                .ok()
+                .filter(|date| month.len() == 7 && date.to_string() == first)
+                .ok_or(ApiError::BadRequest)
+        })
+        .transpose()?;
+    let history = state
+        .applications
+        .download_history(&id(path)?, month)
+        .await?;
+    Ok(Json(DownloadHistoryDto {
+        total: history.total,
+        tracking_since: history.tracking_since,
+        today: history.today,
+        days: history
+            .days
+            .into_iter()
+            .map(|(date, download_count)| DownloadDayDto {
+                date,
+                download_count,
+            })
+            .collect(),
+    }))
 }
 async fn create(
     Extension(state): Extension<AppState>,

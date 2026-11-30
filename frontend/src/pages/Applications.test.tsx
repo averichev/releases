@@ -8,6 +8,7 @@ import { IconPicker } from './ApplicationForm';
 const user = { id: 'owner-id', username: 'owner', role: 'admin', status: 'active', created_at: 1, updated_at: 1, last_login_at: 1 };
 const session = { user, csrf_token: 'csrf-value' };
 const app = { download_count: 0, id: 'b8daf7db-a749-4165-a559-860ddbc6f28c', name: 'Просто CRM', slug: 'prosto-crm', description: 'Система для команды', icon_url: null, visibility: 'private', status: 'active', created_at: 1, updated_at: 1 };
+const firstDay = { total: 0, tracking_since: '2026-04-28', today: '2026-04-28', days: [{ date: '2026-04-28', download_count: 0 }] };
 const response = (value: unknown, status = 200) => new Response(JSON.stringify(value), { status });
 function renderAt(path: string) { return render(<App><MemoryRouter initialEntries={[path]}><AppRoutes /></MemoryRouter></App>); }
 it('suggests transliterated slugs and applies reserved and length rules', () => {
@@ -16,7 +17,7 @@ it('suggests transliterated slugs and applies reserved and length rules', () => 
   expect(validSlug('a')).toBe(true);
 });
 it('creates an application with a suggested slug and opens its detail page', async () => {
-  const fetch = vi.fn((url: string, init?: RequestInit) => Promise.resolve(response(url.endsWith('/auth/me') ? session : app, init?.method === 'POST' ? 201 : 200)));
+  const fetch = vi.fn((url: string, init?: RequestInit) => Promise.resolve(response(url.endsWith('/auth/me') ? session : url.endsWith('/download-history') ? firstDay : app, init?.method === 'POST' ? 201 : 200)));
   vi.stubGlobal('fetch', fetch); renderAt('/admin/applications/new');
   fireEvent.change(await screen.findByLabelText('Название'), { target: { value: 'Просто CRM' } });
   expect((screen.getByLabelText('Slug') as HTMLInputElement).value).toBe('prosto-crm');
@@ -54,14 +55,13 @@ it('edits settings without submitting slug, then archives and restores', async (
   vi.stubGlobal('fetch', fetch); renderAt(`/admin/applications/${app.id}/settings`);
   fireEvent.change(await screen.findByLabelText('Название'), { target: { value: 'Новое имя' } });
   expect((screen.getByLabelText('Slug') as HTMLInputElement).readOnly).toBe(true);
-  fireEvent.click(screen.getByRole('button', { name: 'Сохранить изменения' }));
+  fireEvent.click(screen.getByText('Сохранить изменения'));
   expect(await screen.findByRole('heading', { name: 'Новое имя' })).toBeDefined();
   const patch = fetch.mock.calls.find(([, init]) => init?.method === 'PATCH'); expect(JSON.parse(patch?.[1]?.body as string)).not.toHaveProperty('slug');
-  fireEvent.click(screen.getByRole('button', { name: 'Архивировать приложение' }));
-  fireEvent.click(await screen.findByRole('button', { name: 'Архивировать' }));
-  expect(await screen.findByRole('button', { name: 'Восстановить приложение' })).toBeDefined();
-  fireEvent.click(screen.getByRole('button', { name: 'Восстановить приложение' }));
-  fireEvent.click(await screen.findByRole('button', { name: 'Восстановить' }));
+  fireEvent.click(screen.getByText('Архивировать приложение'));
+  fireEvent.click(await screen.findByText('Архивировать'));
+  fireEvent.click(await screen.findByText('Восстановить приложение'));
+  fireEvent.click(await screen.findByText('Восстановить'));
   expect(await screen.findByRole('button', { name: 'Архивировать приложение' })).toBeDefined();
 }, 25000);
 it('allows operators to view the catalog but hides creation', async () => {
@@ -125,8 +125,44 @@ it.each(['', 'application/octet-stream'])('accepts an SVG file when browser MIME
   expect(onChange).toHaveBeenCalledWith(file);
 });
 
-it('shows the application download total returned by the API on its overview', async () => {
-  vi.stubGlobal('fetch', vi.fn((url: string) => Promise.resolve(response(url.endsWith('/auth/me') ? session : { ...app, download_count: 1234 }))));
-  renderAt(`/admin/applications/${app.id}`);
+it('opens the daily graph from the download count and navigates dates and months', async () => {
+  const current = { ...firstDay, total: 1234, today: '2026-05-02', days: [
+    { date: '2026-05-01', download_count: 7 }, { date: '2026-05-02', download_count: 0 },
+  ] };
+  vi.stubGlobal('fetch', vi.fn((url: string) => {
+    if (url.endsWith('/auth/me')) return Promise.resolve(response({ ...session, user: { ...user, role: 'operator' } }));
+    if (url.includes('/admin/applications?')) return Promise.resolve(response({ items: [app], total: 1, page: 1, per_page: 24 }));
+    if (url.endsWith('/download-history')) return Promise.resolve(response(current));
+    if (url.endsWith('/download-history?month=2026-04')) return Promise.resolve(response({ ...current, days: [
+      { date: '2026-04-28', download_count: 2 }, { date: '2026-04-29', download_count: 0 }, { date: '2026-04-30', download_count: 3 },
+    ] }));
+    return Promise.resolve(response(app));
+  }));
+  renderAt('/admin/downloads');
+  fireEvent.click(await screen.findByRole('link', { name: /График скачиваний — Просто CRM/ }));
   expect(await screen.findByText(/1\s234/)).toBeDefined();
+  const graph = screen.getByRole('slider', { name: 'Дата на графике скачиваний' });
+  expect(graph.getAttribute('aria-valuetext')).toMatch(/2 мая.*— 0$/);
+  fireEvent.keyDown(graph, { key: 'ArrowLeft' });
+  expect(graph.getAttribute('aria-valuetext')).toMatch(/1 мая.*— 7$/);
+  expect((screen.getByRole('button', { name: 'Следующий месяц' }) as HTMLButtonElement).disabled).toBe(true);
+  fireEvent.click(screen.getByRole('button', { name: 'Предыдущий месяц' }));
+  await waitFor(() => expect(screen.getByRole('slider').getAttribute('aria-valuetext')).toMatch(/30 апреля.*— 3$/));
+  expect((screen.getByRole('button', { name: 'Предыдущий месяц' }) as HTMLButtonElement).disabled).toBe(true);
+});
+
+it('keeps the lifetime total visible when the graph fails and retries the request', async () => {
+  let failed = true;
+  vi.stubGlobal('fetch', vi.fn((url: string) => {
+    if (url.endsWith('/auth/me')) return Promise.resolve(response(session));
+    if (url.endsWith('/download-history')) return Promise.resolve(failed ? response({}, 500) : response({ ...firstDay, total: 1234 }));
+    return Promise.resolve(response({ ...app, download_count: 1234 }));
+  }));
+  renderAt(`/admin/applications/${app.id}`);
+  expect(await screen.findByText('Не удалось загрузить график')).toBeDefined();
+  expect(await screen.findByText(/1\s234/)).toBeDefined();
+  expect(screen.queryByRole('slider')).toBeNull();
+  failed = false;
+  fireEvent.click(screen.getByRole('button', { name: 'Повторить' }));
+  expect((await screen.findByRole('slider')).getAttribute('aria-valuetext')).toMatch(/28 апреля.*— 0$/);
 });

@@ -42,6 +42,7 @@ async fn creates_configured_paths_and_applies_baseline_once() {
             "_sqlx_migrations",
             "api_publications",
             "api_tokens",
+            "application_download_days",
             "applications",
             "artifact_download_counts",
             "artifacts",

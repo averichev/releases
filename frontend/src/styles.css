@@ -120,6 +120,22 @@ a { color: #236b54; }
 .release-notes > :last-child { margin-bottom: 0; }
 .application-settings { display: grid; grid-template-columns: minmax(0, 1fr); gap: 24px; max-width: 850px; }
 .application-settings > * { min-width: 0; }
+.application-downloads { margin-bottom: 24px; }
+.download-history-toolbar, .download-history-total { display: flex; align-items: center; flex-wrap: wrap; gap: 10px; }
+.download-history-toolbar { justify-content: space-between; margin-bottom: 22px; }
+.download-history-total strong { font-size: 26px; line-height: 1.2; font-variant-numeric: tabular-nums; }
+.download-history-month { white-space: nowrap; }
+.download-chart { margin: 0 0 8px; }
+.download-chart-grid { display: grid; grid-template-columns: auto minmax(0, 1fr); gap: 10px 12px; padding: 6px 5px 0 0; }
+.download-chart-scale, .download-chart-dates { display: flex; justify-content: space-between; font-size: 12px; color: var(--ant-color-text-secondary, #687570); font-variant-numeric: tabular-nums; }
+.download-chart-scale { flex-direction: column; text-align: end; line-height: 1; margin-block: -6px; }
+.download-chart-plot { display: block; width: 100%; height: 150px; overflow: visible; cursor: crosshair; touch-action: pan-y; }
+.download-chart-plot:focus-visible { outline: 2px solid var(--ant-color-primary, #236b54); outline-offset: 5px; }
+.download-chart-dates { grid-column: 2; position: relative; min-height: 1.5em; }
+.download-chart-dates span { position: absolute; transform: translateX(-50%); white-space: nowrap; }
+.download-chart-dates > :first-child:not(:only-child) { transform: none; }
+.download-chart-dates > :last-child:not(:only-child) { transform: translateX(-100%); }
+.download-chart figcaption { margin-top: 14px; font-variant-numeric: tabular-nums; }
 .current-icon { margin-bottom: 22px; }
 .archive-notice { margin-top: 22px; }
 @media (max-width: 1250px) { .catalog-toolbar { grid-template-columns: 1fr 1fr; } .application-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); } }

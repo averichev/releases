@@ -5,6 +5,13 @@ export interface Application {
   download_count: number;
 }
 export interface ApplicationPage { items: Application[]; total: number; page: number; per_page: number }
+export interface DownloadDay { date: string; download_count: number }
+export interface ApplicationDownloadHistory {
+  total: number;
+  tracking_since: string;
+  today: string;
+  days: DownloadDay[];
+}
 export interface ApplicationValues { name: string; slug: string; description: string; visibility: 'private' | 'public' }
 export const applicationPath = (id: string) => `/admin/applications/${encodeURIComponent(id)}`;
 export const date = (value: number) => new Date(value * 1000).toLocaleString('ru-RU');

@@ -2478,6 +2478,13 @@ async fn download_counts_track_starts_with_identical_direct_and_nginx_semantics(
             .await
             .unwrap();
         assert_eq!(t.get("GET", &url, &[]).await.status(), 503);
+        let daily = t
+            .state
+            .applications
+            .download_history(&t.app, None)
+            .await
+            .unwrap();
+        assert_eq!(daily.days.iter().map(|(_, count)| count).sum::<i64>(), 5);
         assert_eq!(
             t.state
                 .applications
@@ -2519,6 +2526,7 @@ async fn download_counts_roll_up_by_ownership_and_stay_behind_the_admin_gate() {
     let base = format!("/api/v1/admin/applications/{}", t.app);
     for path in [
         base.clone(),
+        format!("{base}/download-history"),
         format!("{base}/releases"),
         format!("{base}/releases/{}/artifacts", old.id),
     ] {
@@ -2548,6 +2556,22 @@ async fn download_counts_roll_up_by_ownership_and_stay_behind_the_admin_gate() {
     for token in [&t.token, &operator.token] {
         let app = json_body(t.admin("GET", &base, Value::Null, Some(token), false).await).await;
         assert_eq!(app["download_count"], 6);
+        let history = json_body(
+            t.admin(
+                "GET",
+                &format!("{base}/download-history"),
+                Value::Null,
+                Some(token),
+                false,
+            )
+            .await,
+        )
+        .await;
+        assert_eq!(history["total"], 6);
+        assert_eq!(
+            history["days"],
+            json!([{ "date": history["today"], "download_count": 6 }])
+        );
         let catalog = json_body(
             t.admin(
                 "GET",
@@ -2630,6 +2654,13 @@ async fn download_counts_roll_up_by_ownership_and_stay_behind_the_admin_gate() {
         .await
         .unwrap();
     assert_eq!(other.download_count, 0);
+    let other_history = t
+        .state
+        .applications
+        .download_history(&other.id, None)
+        .await
+        .unwrap();
+    assert_eq!(other_history.days, [(other_history.today, 0)]);
     assert_eq!(
         t.state
             .applications
@@ -2681,6 +2712,13 @@ async fn download_counts_roll_up_by_ownership_and_stay_behind_the_admin_gate() {
         .set_status(&t.actor, &t.app, Status::Archived)
         .await
         .unwrap();
+    let archived = t
+        .state
+        .applications
+        .download_history(&t.app, None)
+        .await
+        .unwrap();
+    assert_eq!(archived.days.iter().map(|(_, count)| count).sum::<i64>(), 6);
     assert_eq!(
         t.state
             .applications
@@ -2717,6 +2755,13 @@ async fn download_counts_increment_atomically_without_changing_publication_or_ma
     }
     let after = t.state.releases.get(&t.app, &r.id).await.unwrap();
     assert_eq!(after.download_count, 32);
+    let history = t
+        .state
+        .applications
+        .download_history(&t.app, None)
+        .await
+        .unwrap();
+    assert_eq!(history.days.iter().map(|(_, count)| count).sum::<i64>(), 32);
     assert_eq!(
         t.state
             .applications
@@ -2751,5 +2796,91 @@ async fn download_counts_increment_atomically_without_changing_publication_or_ma
             .execute(&t.state.database)
             .await
             .is_err()
+    );
+    // Failure of the second write must also roll back the artifact increment.
+    sqlx::query("CREATE TRIGGER reject_day BEFORE INSERT ON application_download_days BEGIN SELECT RAISE(ABORT, 'day unavailable'); END")
+        .execute(&t.state.database).await.unwrap();
+    assert!(
+        t.state
+            .distribution
+            .record_download(&download)
+            .await
+            .is_err()
+    );
+    assert_eq!(
+        t.state
+            .applications
+            .get(&t.app)
+            .await
+            .unwrap()
+            .download_count,
+        32
+    );
+}
+
+#[tokio::test]
+async fn download_history_returns_only_tracked_utc_days_in_the_requested_month() {
+    let mut t = TestApp::new(DeliveryMode::Direct).await;
+    t.app = uuid::Uuid::new_v4().to_string();
+    sqlx::query(
+        "INSERT INTO applications (id, slug, name, name_search, visibility, created_at, updated_at)
+         VALUES (?, 'calendar', 'Calendar', 'calendar', 'public',
+                 unixepoch('2024-02-28T01:30:00+03:00'), unixepoch())",
+    )
+    .bind(&t.app)
+    .execute(&t.state.database)
+    .await
+    .unwrap();
+    let release = t.create("1.0.0").await;
+    let file = t.upload(&release, "windows-x86_64", "setup.exe").await;
+    t.publish(&release).await;
+    let path = format!("/calendar/releases/1.0.0/artifacts/{}/download", file.id);
+    assert_eq!(bytes(t.get("GET", &path, &[]).await).await, b"0123456789");
+    // Place the recorded download on leap day, leaving the previous day empty.
+    sqlx::query("UPDATE application_download_days SET day='2024-02-29' WHERE application_id=? AND download_count=1")
+        .bind(&t.app).execute(&t.state.database).await.unwrap();
+
+    let base = format!("/api/v1/admin/applications/{}/download-history", t.app);
+    let get = |month: &str| format!("{base}?month={month}");
+    let history = json_body(
+        t.admin("GET", &get("2024-02"), Value::Null, Some(&t.token), false)
+            .await,
+    )
+    .await;
+    assert_eq!(history["tracking_since"], "2024-02-27");
+    assert_eq!(history["total"], 1);
+    assert_eq!(
+        history["days"],
+        json!([
+            {"date":"2024-02-27","download_count":0},
+            {"date":"2024-02-28","download_count":0},
+            {"date":"2024-02-29","download_count":1}
+        ])
+    );
+    for month in ["2024-01", "2099-12"] {
+        let history = json_body(
+            t.admin("GET", &get(month), Value::Null, Some(&t.token), false)
+                .await,
+        )
+        .await;
+        assert_eq!(history["days"], json!([]));
+    }
+    for month in ["2024-13", "2024-2", "2024-02-01"] {
+        assert_eq!(
+            t.admin("GET", &get(month), Value::Null, Some(&t.token), false)
+                .await
+                .status(),
+            400
+        );
+    }
+    let missing = format!(
+        "/api/v1/admin/applications/{}/download-history",
+        uuid::Uuid::new_v4()
+    );
+    assert_eq!(
+        t.admin("GET", &missing, Value::Null, Some(&t.token), false)
+            .await
+            .status(),
+        404
     );
 }

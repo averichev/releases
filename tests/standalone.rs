@@ -539,6 +539,14 @@ async fn executable_migration_preserves_signatures_counters_and_database_guards(
         .unwrap(),
         counters
     );
+    // Existing totals survive the upgrade without being attributed to migration day.
+    let history =
+        veruna_releases::repositories::applications::ApplicationsRepository::new(pool.clone())
+            .download_history(&app, None)
+            .await
+            .unwrap();
+    assert_eq!(history.total, 34);
+    assert_eq!(history.days, [(history.tracking_since, 0)]);
     assert!(
         sqlx::query("PRAGMA foreign_key_check")
             .fetch_all(&pool)

@@ -7,6 +7,7 @@
 | GET | пустой | 200, `{items,total,page,per_page}` |
 | POST | пустой | 201, Application DTO |
 | GET | `/{id}` | 200, Application DTO |
+| GET | `/{id}/download-history?month=YYYY-MM` | 200, общий итог и дневные скачивания приложения |
 | PATCH | `/{id}` | 200, Application DTO |
 | POST | `/{id}/archive` | 200, архивный Application DTO |
 | POST | `/{id}/restore` | 200, активный Application DTO |
@@ -64,6 +65,12 @@ PATCH принимает непустое подмножество name, descrip
 Application DTO содержит `id`, `slug`, `name`, `description`, `visibility`, `status`, `created_at`, `updated_at`, `icon_url`, `download_count`. Даты — Unix seconds UTC. `icon_url` — null либо путь от корня `/api/v1/admin/applications/{id}/icon?v={opaque-version}`. Путь хранения и внутренний icon_key не входят в DTO. Публичность private/public и статус active/archived — независимые свойства.
 
 `download_count` — целое неотрицательное число начатых публичных скачиваний; присутствует также в административных Release DTO и Artifact DTO, включая списки. Итог версии — сумма всех её артефактов, итог приложения — сумма всех версий независимо от фильтров и пагинации. Чтение доступно admin/operator под существующей session-защитой; публичные DTO и манифесты не включают статистику. Правила учёта и ограничения: [скачивания](public-distribution.md#счётчики-скачиваний).
+
+### История скачиваний приложения
+
+`GET /api/v1/admin/applications/{id}/download-history` по умолчанию возвращает текущий месяц UTC. Параметр `month` выбирает календарный месяц в формате `YYYY-MM`. Доступ есть у admin и operator, в том числе для архивных приложений.
+
+Ответ содержит `total` за всё время, даты `tracking_since` и `today` в формате `YYYY-MM-DD`, а также массив `days` с полями `date` и `download_count`. Дни идут по возрастанию от начала учёта в пределах запрошенного месяца до сегодняшней даты включительно. Дни без скачиваний имеют значение 0. Для месяца вне периода наблюдения массив пуст. Неверный формат месяца даёт 400, неизвестное приложение — 404.
 
 ## Иконки
 
