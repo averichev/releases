@@ -20,29 +20,41 @@ use crate::{
 
 /// Initialize durable infrastructure before accepting requests.
 pub async fn initialize(config: &AppConfig) -> Result<SqlitePool> {
+    initialize_for_start(config, true).await
+}
+
+pub async fn initialize_for_start(config: &AppConfig, reclaim: bool) -> Result<SqlitePool> {
     config.validate()?;
     let storage = LocalArtifactStorage::new(&config.storage);
     storage.initialize().await?;
     let database = infrastructure::database::connect(&config.database).await?;
-    let icons = infrastructure::icons::IconStorage::new(config.storage.icons_directory.clone());
-    let result = async {
-        let keys = repositories::applications::ApplicationsRepository::new(database.clone())
-            .icon_keys()
-            .await?;
-        let references = repositories::artifact::ArtifactsRepository::new(database.clone())
-            .references()
-            .await?;
-        storage.reconcile(references).await?;
-        icons
-            .initialize(config.storage.directory.clone(), keys)
-            .await
-    }
-    .await;
-    if let Err(error) = result {
+    if let Err(error) = inspect_storage(config, &database, reclaim).await {
         database.close().await;
-        return Err(error.into());
+        return Err(error);
     }
     Ok(database)
+}
+
+pub async fn inspect_storage(
+    config: &AppConfig,
+    database: &SqlitePool,
+    reclaim: bool,
+) -> Result<()> {
+    let storage = LocalArtifactStorage::new(&config.storage);
+    let icons = infrastructure::icons::IconStorage::new(config.storage.icons_directory.clone());
+    let keys = repositories::applications::ApplicationsRepository::new(database.clone())
+        .icon_keys()
+        .await?;
+    let references = repositories::artifact::ArtifactsRepository::new(database.clone())
+        .references()
+        .await?;
+    storage.inspect_references(references, reclaim).await?;
+    if reclaim {
+        icons
+            .initialize(config.storage.directory.clone(), keys)
+            .await?;
+    }
+    Ok(())
 }
 
 /// Composition root for the concrete adapters shared by CLI and HTTP.

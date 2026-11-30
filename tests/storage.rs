@@ -42,6 +42,11 @@ async fn storage_initialization_and_durable_file_lifecycle() {
         let restarted = LocalArtifactStorage::new(&config);
         restarted.initialize().await.unwrap();
         restarted
+            .inspect_references(vec![(key.clone(), size)], false)
+            .await
+            .unwrap();
+        assert!(partial.exists() && orphan.exists());
+        restarted
             .reconcile(vec![(key.clone(), size)])
             .await
             .unwrap();

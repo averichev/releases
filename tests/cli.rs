@@ -41,10 +41,42 @@ fn update_build_info_requires_neither_configuration_nor_business_data() {
         veruna_releases::infrastructure::self_update::PRODUCT_ID
     );
     assert_eq!(info["rust_target"], env!("APP_BUILD_TARGET"));
-    assert_eq!(info["self_update_protocol"], 1);
-    assert_eq!(info["data_compatibility"].as_str().unwrap().len(), 64);
+    assert_eq!(
+        info["self_update_protocol"],
+        standalone_updater::runtime::SQLITE_PROTOCOL
+    );
+    let schema = info["data_compatibility"]
+        .as_str()
+        .unwrap()
+        .strip_prefix("storage-v1:")
+        .unwrap();
+    assert_eq!(schema.len(), 64);
+    assert!(schema.bytes().all(|byte| byte.is_ascii_hexdigit()));
     assert_eq!(dir.path().read_dir().unwrap().count(), 0);
 }
+#[cfg(target_os = "linux")]
+#[tokio::test]
+async fn trial_cannot_start_an_external_service_or_open_its_database() {
+    let dir = tempdir().unwrap();
+    let command = tokio::process::Command::new(env!("CARGO_BIN_EXE_veruna-releases"))
+        .env_clear()
+        .env("SELF_UPDATE__MODE", "external")
+        .env(
+            "STANDALONE_UPDATER_TRIAL",
+            "00112233445566778899aabbccddeeff",
+        )
+        .current_dir(dir.path())
+        .kill_on_drop(true)
+        .output();
+    let result = tokio::time::timeout(std::time::Duration::from_secs(5), command)
+        .await
+        .unwrap()
+        .unwrap();
+    assert!(!result.status.success());
+    assert!(String::from_utf8_lossy(&result.stderr).contains("Trial startup"));
+    assert!(!dir.path().join("data").exists());
+}
+
 #[tokio::test]
 async fn bootstrap_and_owner_recovery_are_independent_and_do_not_echo_passwords() {
     let directory = tempdir().unwrap();

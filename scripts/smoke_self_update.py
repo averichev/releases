@@ -11,6 +11,7 @@ import secrets
 import shutil
 import signal
 import socket
+import sqlite3
 import subprocess
 import tempfile
 import time
@@ -58,11 +59,14 @@ def test_identity(directory):
     (directory / "identity.json").write_text(json.dumps(identity) + "\n")
 
 
-def scenario(root, old, new, mode, identity_dir):
+def scenario(root, old, new, mode, identity_dir, migration_fixture=False):
     initial, candidate = [json.loads(run(path, "--standalone-updater-build-info", cwd=root))
                           for path in (old, new)]
-    for field in ("rust_target", "product_id", "data_compatibility"):
+    for field in ("rust_target", "product_id", "self_update_protocol"):
         assert initial[field] == candidate[field], field
+    assert initial["data_compatibility"].split(":")[0] == candidate["data_compatibility"].split(":")[0]
+    if migration_fixture:
+        assert initial["data_compatibility"] != candidate["data_compatibility"]
     target = "linux-" + initial["rust_target"].split("-")[0]
     version = candidate["version"]
     product = candidate["product_id"]
@@ -142,7 +146,10 @@ def scenario(root, old, new, mode, identity_dir):
         run("cc", "-x", "c", "-", "-o", fixture, input=program.encode())
         publish(fixture, release_version)
 
-    server = subprocess.Popen([executable], cwd=root, env=env, start_new_session=True, stdout=subprocess.DEVNULL)
+    def start_server():
+        return subprocess.Popen([executable], cwd=root, env=env, start_new_session=True, stdout=subprocess.DEVNULL)
+
+    server = start_server()
     try:
         wait_for(lambda: api("/health"), lambda health: health["version"] == initial["version"])
         assert api("/health/self-update")["version"] == initial["version"]
@@ -170,14 +177,61 @@ def scenario(root, old, new, mode, identity_dir):
         stage("prepared", operation)
         api(update + "/cancel", "POST", {"operation_id": operation})
         assert api("/health")["version"] == initial["version"]
+        if migration_fixture:
+            db = root / "data/veruna.sqlite"
+            operation = prepare(version)
+            stage("prepared", operation)
+            # This write is newer than prepare. Migration 900001 commits and 900002
+            # then fails on the existing table. Only a fresh SQLite snapshot can undo both.
+            with sqlite3.connect(db) as conn:
+                conn.execute("CREATE TABLE smoke_conflict (marker TEXT)")
+                conn.execute("INSERT INTO smoke_conflict VALUES ('written after prepare')")
+            conn.close()
+            api(update + "/install", "POST", {"operation_id": operation})
+            assert stage("rolled_back", operation)["current_version"] == initial["version"]
+            assert api(app_path)["id"] == app["id"] and api("/auth/me")["user"]["username"] == "owner"
+            with sqlite3.connect(db) as conn:
+                assert conn.execute("SELECT marker FROM smoke_conflict").fetchone() == ("written after prepare",)
+                assert not conn.execute("SELECT 1 FROM sqlite_schema WHERE name='smoke_migrated'").fetchone()
+                assert not conn.execute("SELECT 1 FROM _sqlx_migrations WHERE version>=900001").fetchone()
+                conn.execute("DROP TABLE smoke_conflict")
+            conn.close()
+            api(app_path, "PATCH", {"name": "Hold migration"})
+            operation = prepare(version)
+            stage("prepared", operation)
+            api(update + "/install", "POST", {"operation_id": operation})
+
+            def first_migration_committed():
+                conn = sqlite3.connect(db)
+                try:
+                    return conn.execute("SELECT 1 FROM _sqlx_migrations WHERE version=900001").fetchone()
+                finally:
+                    conn.close()
+
+            wait_for(first_migration_committed, bool)
+            os.killpg(server.pid, signal.SIGKILL)
+            server.wait(timeout=10)
+            server = start_server()
+            assert stage("rolled_back", operation)["current_version"] == initial["version"]
+            assert not first_migration_committed() and api(app_path)["name"] == "Hold migration"
+            api(app_path, "PATCH", {"name": "Releases"})
         operation = prepare(version)
         stage("prepared", operation)
         api(update + "/install", "POST", {"operation_id": operation})
         assert stage("completed", operation)["current_version"] == version
+        if migration_fixture:
+            with sqlite3.connect(db) as conn:
+                assert conn.execute("SELECT version FROM _sqlx_migrations WHERE version>=900001 ORDER BY version").fetchall() == [(900001,), (900002,)]
+                assert conn.execute("SELECT slug FROM smoke_migrated").fetchone() == ("releases",)
+            conn.close()
         assert api(app_path)["slug"] == "releases" and api("/auth/me")["user"]["username"] == "owner"
         assert digest(executable) == digest(new if mode == "standalone" else old)
         if mode != "standalone":
             assert server.poll() is None
+            server.terminate()
+            server.wait(timeout=20)
+            server = start_server()
+            wait_for(lambda: api("/health"), lambda health: health["version"] == version)
             # Admin commands still reach SQLite when the artifact directory is unavailable.
             run(executable, "admin", "bootstrap", cwd=root, env=dict(env, STORAGE__DIRECTORY=str(executable)),
                 stdin=subprocess.DEVNULL)
@@ -195,7 +249,7 @@ def scenario(root, old, new, mode, identity_dir):
         api(update + "/install", "POST", {"operation_id": operation})
         assert stage("rolled_back", operation)["current_version"] == version
         assert api(app_path)["id"] == app["id"]
-        print(f"{mode or 'default'}: {initial['version']} -> {version}, incompatible update refused, failed startup rolled back; catalog and session preserved", flush=True)
+        print(f"{mode or 'default'}: {initial['version']} -> {version}, rollback verified, catalog and session preserved", flush=True)
     finally:
         try:
             os.killpg(server.pid, signal.SIGTERM)
@@ -207,10 +261,43 @@ def scenario(root, old, new, mode, identity_dir):
                 pass
 
 
+def verify_migrations():
+    project = Path(__file__).resolve().parent.parent
+    with tempfile.TemporaryDirectory(prefix="veruna-migration-build-") as directory:
+        root = Path(directory)
+        source = root / "source"
+        source.mkdir()
+        for file in ("Cargo.toml", "Cargo.lock", "build.rs"):
+            shutil.copy(project / file, source)
+        for folder in ("src", "migrations", "frontend/dist"):
+            shutil.copytree(project / folder, source / folder)
+        (source / "deploy").mkdir()
+        shutil.copy(project / "deploy/self-update-identity.json", source / "deploy")
+        test_identity(root / "issuer")
+        env = dict(os.environ, RELEASE_UPDATE_IDENTITY=str(root / "issuer/identity.json"))
+        env.pop("VERUNA_RELEASE_VERSION", None)
+        target = Path(env.get("CARGO_TARGET_DIR", project / "target")).resolve() / "self-update-smoke"
+        for version in ("1.0.0", "1.1.0"):
+            if version == "1.1.0":
+                (source / "migrations/900001_smoke.sql").write_text("CREATE TABLE smoke_migrated AS SELECT slug FROM applications;\n")
+                # Keep the second migration open only for the forced-interruption run.
+                (source / "migrations/900002_smoke.sql").write_text(
+                    "WITH RECURSIVE hold(n) AS (SELECT 1 FROM applications WHERE name='Hold migration' "
+                    "UNION ALL SELECT n+1 FROM hold WHERE n<100000000) SELECT max(n) FROM hold;\n"
+                    "CREATE TABLE smoke_conflict (marker TEXT);\n")
+            subprocess.run(["cargo", "build", "--locked", "--target-dir", str(target)], check=True,
+                           cwd=source, env=dict(env, RELEASE_VERSION=version))
+            shutil.copy2(target / "debug/veruna-releases", root / version)
+        for mode in (None, "standalone"):
+            with tempfile.TemporaryDirectory(prefix="veruna-migration-run-") as runtime:
+                scenario(Path(runtime), root / "1.0.0", root / "1.1.0", mode, root / "issuer", True)
+
+
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     commands = parser.add_subparsers(dest="command", required=True)
     commands.add_parser("init").add_argument("identity_dir", type=Path)
+    commands.add_parser("verify-migrations")
     test = commands.add_parser("run")
     test.add_argument("identity_dir", type=Path)
     test.add_argument("current", type=Path)
@@ -219,6 +306,8 @@ if __name__ == "__main__":
     args = parser.parse_args()
     if args.command == "init":
         test_identity(args.identity_dir)
+    elif args.command == "verify-migrations":
+        verify_migrations()
     else:
         with tempfile.TemporaryDirectory(prefix="veruna-update-") as directory:
             scenario(Path(directory), args.current.resolve(), args.candidate.resolve(), args.mode, args.identity_dir.resolve())

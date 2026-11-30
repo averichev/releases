@@ -36,6 +36,13 @@ pub enum Action {
 }
 
 impl ServiceUpdates {
+    pub fn is_trial(&self) -> bool {
+        #[cfg(target_os = "linux")]
+        if let Self::Linux(manager) = self {
+            return manager.is_trial();
+        }
+        false
+    }
     pub async fn summary(&self) -> Result<Summary> {
         match self {
             Self::Disabled => Ok(Summary {

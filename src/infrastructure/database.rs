@@ -14,8 +14,6 @@ static MIGRATIONS: sqlx::migrate::Migrator = sqlx::migrate!("./migrations");
 pub(crate) fn data_compatibility() -> String {
     use sha2::{Digest, Sha256};
     let mut hash = Sha256::new();
-    // Bump the format marker for incompatible persisted changes outside SQLite.
-    hash.update(b"veruna-releases/storage-v1\0");
     for migration in MIGRATIONS
         .iter()
         .filter(|m| m.migration_type.is_up_migration())
@@ -23,7 +21,8 @@ pub(crate) fn data_compatibility() -> String {
         hash.update(migration.version.to_be_bytes());
         hash.update(migration.checksum.as_ref());
     }
-    format!("{:x}", hash.finalize())
+    // Bump the prefix for incompatible persisted changes outside SQLite.
+    format!("storage-v1:{:x}", hash.finalize())
 }
 
 pub async fn connect(config: &DatabaseConfig) -> Result<SqlitePool> {

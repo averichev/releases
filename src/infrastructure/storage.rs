@@ -18,7 +18,14 @@ use tokio::{
 
 pub trait ArtifactStorage: Send + Sync {
     fn initialize(&self) -> impl Future<Output = Result<()>> + Send;
-    fn reconcile(&self, referenced: Vec<(String, i64)>) -> impl Future<Output = Result<()>> + Send;
+    fn reconcile(&self, referenced: Vec<(String, i64)>) -> impl Future<Output = Result<()>> + Send {
+        self.inspect_references(referenced, true)
+    }
+    fn inspect_references(
+        &self,
+        referenced: Vec<(String, i64)>,
+        reclaim: bool,
+    ) -> impl Future<Output = Result<()>> + Send;
     fn begin(&self) -> impl Future<Output = Result<PendingUpload>> + Send;
     fn promote(&self, upload: &mut PendingUpload) -> impl Future<Output = Result<()>> + Send;
     fn duplicate(
@@ -164,7 +171,11 @@ impl ArtifactStorage for LocalArtifactStorage {
             Ok(())
         }).await
     }
-    async fn reconcile(&self, referenced: Vec<(String, i64)>) -> Result<()> {
+    async fn inspect_references(
+        &self,
+        referenced: Vec<(String, i64)>,
+        reclaim: bool,
+    ) -> Result<()> {
         let directory = self.directory.clone();
         let temporary = self.temporary.clone();
         blocking(move || {
@@ -178,6 +189,9 @@ impl ArtifactStorage for LocalArtifactStorage {
                 if file.metadata()?.len() != *size as u64 {
                     return Err(ServiceError::StorageUnavailable);
                 }
+            }
+            if !reclaim {
+                return Ok(());
             }
             for entry in temp.entries()? {
                 let entry = entry?;

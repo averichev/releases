@@ -26,3 +26,4 @@ jobs:
       - run: sh scripts/check.sh
       - run: cargo build --locked --release --target-dir target
       - run: python3 scripts/smoke.py
+      - run: python3 scripts/smoke_self_update.py verify-migrations

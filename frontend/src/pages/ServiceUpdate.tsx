@@ -98,6 +98,7 @@ function UpdatePanel() {
         {version && <Typography.Paragraph>Версия выпуска <strong>{version}</strong></Typography.Paragraph>}
         {status.state === 'downloading' && status.total_bytes && <Progress percent={Math.floor(100 * status.downloaded_bytes / status.total_bytes)} />}
         {status.state === 'failed' && !cancelled && <Typography.Paragraph type="danger">{status.message}</Typography.Paragraph>}
+        {status.state === 'rolled_back' && <Typography.Paragraph>{status.message}</Typography.Paragraph>}
         {status.recovery_required && <Alert type="error" title="Требуется восстановление на сервере" showIcon />}
         {summary.installation_reason && <Typography.Paragraph type="secondary">{summary.installation_reason}</Typography.Paragraph>}
         {actionError && actionError.status.operation_id === id && actionError.status.state === status.state &&
@@ -109,7 +110,7 @@ function UpdatePanel() {
               onClick={() => void act('prepare', { check_id: id, version })}>Подготовить {version}</Button>}
           {summary.installation_supported && status.state === 'prepared' && id && !installing && <>
             <Button type="primary" disabled={disabled} loading={request === 'install'} onClick={() => modal.confirm({
-              title: `Установить версию ${version}?`, content: 'Сервис завершит текущие запросы и перезапустится.',
+              title: `Установить версию ${version}?`, content: 'Сервис завершит текущие запросы, сохранит снимок SQLite и перезапустится. При сбое он вернёт предыдущую версию и базу.',
               okText: 'Установить', cancelText: 'Отмена', onOk: () => act('install', { operation_id: id }),
             })}>Установить и перезапустить</Button>
             <Button disabled={disabled} onClick={() => void act('cancel', { operation_id: id })}>Отменить подготовку</Button>

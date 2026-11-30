@@ -33,7 +33,15 @@ fn source(manifest_url: &url::Url) -> UpdateSource {
 
 pub async fn launch(config: &AppConfig, arguments: &[String]) -> Result<ServiceUpdates> {
     let settings = &config.self_update;
-    let Some(manifest_url) = settings.parsed_manifest_url()? else {
+    let manifest_url = settings.parsed_manifest_url()?;
+    #[cfg(target_os = "linux")]
+    if standalone_updater::runtime::trial_start_requested() {
+        ensure!(
+            manifest_url.is_some() && config.self_update_mode() != SelfUpdateMode::External,
+            "Trial startup requires a managed SQLite update"
+        );
+    }
+    let Some(manifest_url) = manifest_url else {
         ensure!(
             arguments.is_empty(),
             "Updater role requires a configured Linux installation"
@@ -82,7 +90,7 @@ pub mod linux {
             version: crate::VERSION.into(),
             product_id: PRODUCT_ID.into(),
             rust_target: env!("APP_BUILD_TARGET").into(),
-            self_update_protocol: 1,
+            self_update_protocol: runtime::SQLITE_PROTOCOL,
             data_compatibility: crate::infrastructure::database::data_compatibility(),
         }
     }
@@ -145,14 +153,24 @@ pub mod linux {
             // The server currently accepts no application arguments.
             arguments: Vec::new(),
             working_directory: std::env::current_dir()?,
-            data_policy: DataPolicy::RequireExact,
-            readiness: Readiness::http(config.server.bind, READINESS_PATH),
+            data_policy: DataPolicy::Sqlite(config.database.path.clone()),
+            readiness: Readiness {
+                timeout: std::time::Duration::from_secs(300),
+                ..Readiness::http(config.server.bind, READINESS_PATH)
+            },
         })
     }
 
-    pub fn dispatch_admin(config: &AppConfig, arguments: &[String]) -> Result<()> {
+    pub fn dispatch_admin(config: &AppConfig, arguments: &[String]) -> Result<Option<impl Drop>> {
         use std::os::unix::process::CommandExt;
         let settings = &config.self_update;
+        let guard = if config.self_update_mode() != SelfUpdateMode::External
+            && settings.parsed_manifest_url()?.is_some()
+        {
+            Some(runtime::lock_data_command(&config.self_update_directory())?)
+        } else {
+            None
+        };
         if config.self_update_mode() == SelfUpdateMode::Supervisor
             && let Some(manifest_url) = settings.parsed_manifest_url()?
         {
@@ -166,6 +184,6 @@ pub mod linux {
                     .context("Cannot start the active release for this admin command");
             }
         }
-        Ok(())
+        Ok(guard)
     }
 }

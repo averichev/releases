@@ -27,9 +27,11 @@ async fn main() -> Result<()> {
     logging::initialize(&config.logging.filter, internal)?;
     if !arguments.is_empty() && !internal {
         #[cfg(target_os = "linux")]
-        if arguments[0] == "admin" {
-            self_update::linux::dispatch_admin(&config, &arguments)?;
-        }
+        let _data_guard = if arguments[0] == "admin" {
+            self_update::linux::dispatch_admin(&config, &arguments)?
+        } else {
+            None
+        };
         let values: Vec<&str> = arguments.iter().map(String::as_str).collect();
         return match values.as_slice() {
             ["admin", "bootstrap"] => veruna_releases::cli::bootstrap(&config, false).await,
@@ -60,10 +62,32 @@ async fn main() -> Result<()> {
         }
     }
     let mut signal = ShutdownSignal::register().context("Cannot register shutdown signals")?;
-    let database = veruna_releases::initialize(&config).await?;
+    let database = veruna_releases::initialize_for_start(&config, !updates.is_trial()).await?;
     let listener = startup::bind(&mut config).await?;
     let mut state = veruna_releases::application_state(database.clone(), &config).await?;
     state.service_updates = updates.clone();
+    #[cfg(target_os = "linux")]
+    let listener = if let veruna_releases::services::self_update::ServiceUpdates::Linux(manager) =
+        &updates
+        && manager.is_trial()
+    {
+        let socket = listener.into_std()?;
+        let probe = tokio::net::TcpListener::from_std(socket.try_clone()?)?;
+        let app = http::update_probe(state.clone())
+            .into_make_service_with_connect_info::<std::net::SocketAddr>();
+        tokio::select! {
+            result = axum::serve(probe, app).into_future() => return Err(anyhow::anyhow!("Readiness listener stopped: {result:?}")),
+            result = manager.wait_for_activation() => result?,
+            result = signal.wait() => return Ok(result?),
+        }
+        // References were validated during trial. GC can safely retry at next startup.
+        if let Err(error) = veruna_releases::inspect_storage(&config, &database, true).await {
+            tracing::warn!(%error, "Storage cleanup deferred after update");
+        }
+        tokio::net::TcpListener::from_std(socket)?
+    } else {
+        listener
+    };
     tracing::info!(address = %listener.local_addr()?, version = veruna_releases::VERSION, "Veruna Releases started");
 
     let grace = Duration::from_secs(config.server.shutdown_timeout_seconds);

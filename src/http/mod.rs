@@ -62,6 +62,25 @@ pub struct AppState {
     pub applications: crate::services::applications::ApplicationCatalog,
 }
 
+#[cfg(target_os = "linux")]
+pub fn update_probe(state: AppState) -> Router {
+    Router::new()
+        .route(
+            crate::infrastructure::self_update::linux::READINESS_PATH,
+            get(health::update_readiness),
+        )
+        .layer(axum::Extension(state))
+        .fallback(|| async { axum::http::StatusCode::SERVICE_UNAVAILABLE })
+        .layer(SetResponseHeaderLayer::overriding(
+            header::CACHE_CONTROL,
+            HeaderValue::from_static("no-store"),
+        ))
+        .layer(SetResponseHeaderLayer::overriding(
+            header::CONNECTION,
+            HeaderValue::from_static("close"),
+        ))
+}
+
 pub fn router(state: AppState) -> Router {
     let resolve_origin = axum::middleware::from_fn_with_state(state.clone(), origin::resolve);
     let api_cache = SetResponseHeaderLayer::overriding(
